@@ -3457,8 +3457,18 @@ export type nwsGetForecastForLocationFunction = ActionFunction<
 
 export const firecrawlDeepResearchParamsSchema = z.object({
   query: z.string().describe("The query to search for"),
-  timeLimit: z.coerce.number().describe("The time limit for the search in seconds").optional(),
-  maxCredits: z.coerce.number().describe("The maximum number of Firecrawl credits the research may spend").optional(),
+  timeLimit: z.coerce
+    .number()
+    .describe(
+      "The maximum number of seconds to wait for the research to finish. Defaults to 60. Research often takes several minutes, and research that is not finished in time is cancelled and returns no result",
+    )
+    .optional(),
+  maxCredits: z.coerce
+    .number()
+    .describe(
+      "The maximum number of Firecrawl credits the research may spend. Defaults to 2500. Most research uses a few hundred credits, and research that reaches this limit stops and returns no result",
+    )
+    .optional(),
 });
 
 export type firecrawlDeepResearchParamsType = z.infer<typeof firecrawlDeepResearchParamsSchema>;

@@ -5849,11 +5849,13 @@ export const firecrawlDeepResearchDefinition: ActionTemplate = {
       },
       timeLimit: {
         type: "number",
-        description: "The time limit for the search in seconds",
+        description:
+          "The maximum number of seconds to wait for the research to finish. Defaults to 60. Research often takes several minutes, and research that is not finished in time is cancelled and returns no result",
       },
       maxCredits: {
         type: "number",
-        description: "The maximum number of Firecrawl credits the research may spend",
+        description:
+          "The maximum number of Firecrawl credits the research may spend. Defaults to 2500. Most research uses a few hundred credits, and research that reaches this limit stops and returns no result",
       },
     },
   },
