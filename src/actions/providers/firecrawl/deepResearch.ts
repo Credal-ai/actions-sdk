@@ -28,9 +28,13 @@ const researchSchema = {
   required: ["report", "sources"],
 };
 
+// Every request gets a timeout, otherwise one stalled connection would hold the action past its time limit.
+// Cancelling is cleanup after the action has already given up, so it gets less time than the other calls.
+const requestTimeoutMs = 30_000;
+const cancelTimeoutMs = 10_000;
+
 type FirecrawlStartResponse = {
   id: string; // researchJobId
-  success?: boolean;
 };
 
 type FirecrawlPollResponse = {
@@ -61,7 +65,7 @@ const deepResearch: firecrawlDeepResearchFunction = async ({
   const start = await axiosClient.post<FirecrawlStartResponse>(
     agentUrl,
     { prompt: query, schema: researchSchema, maxCredits },
-    { headers },
+    { headers, timeout: requestTimeoutMs },
   );
 
   if (!start.data?.id) {
@@ -70,50 +74,51 @@ const deepResearch: firecrawlDeepResearchFunction = async ({
 
   const researchJobId = start.data.id;
 
-  // 2) Poll until completion (with timeout + backoff)
+  // 2) Poll until the run finishes (with timeout + backoff)
   const pollUrl = `${agentUrl}/${researchJobId}`;
   let intervalMs = 1000; // start at 1s
   const maxIntervalMs = 5000; // cap at 5s
   const maxWaitMs = (typeof timeLimit === "number" && timeLimit > 0 ? timeLimit : 60) * 1000 + 15_000; // timeLimit + 15s buffer
   const deadline = Date.now() + maxWaitMs;
 
-  // The agent has no time limit of its own, so a run we stop waiting for is cancelled instead of left spending credits
-  const timeOut = async (message: string): Promise<never> => {
-    await axiosClient.delete(pollUrl, { headers }).catch(() => undefined);
-    throw new Error(message);
-  };
+  // Resolves with the run once Firecrawl reports it completed or failed, and throws otherwise
+  const waitForRun = async (): Promise<FirecrawlPollResponse> => {
+    while (true) {
+      const res = await axiosClient.get<FirecrawlPollResponse>(pollUrl, { headers, timeout: requestTimeoutMs });
+      const data = res.data;
 
-  while (true) {
-    const res = await axiosClient.get<FirecrawlPollResponse>(pollUrl, { headers });
-    const data = res.data;
+      if (data?.status === "completed" || data?.status === "failed") return data;
 
-    if (!data?.status) {
-      // Defensive: transient bad payload
-      if (Date.now() > deadline) return timeOut("Deep research polling timed out (no status).");
+      // processing, or a transient bad payload without a status
+      if (Date.now() > deadline) {
+        throw new Error(
+          data?.status ? "Deep research polling timed out." : "Deep research polling timed out (no status).",
+        );
+      }
       await sleep(intervalMs);
       intervalMs = Math.min(Math.floor(intervalMs * 1.5), maxIntervalMs);
-      continue;
     }
+  };
 
-    if (data.status === "completed") {
-      // Validate + return
-      return firecrawlDeepResearchOutputSchema.parse({
-        finalAnalysis: data.data?.report ?? "",
-        sources: data.data?.sources ?? [],
-      });
-    }
-
-    if (data.status === "failed") {
-      throw new Error(`Deep research ${data.status}. ${data.error ? `Reason: ${data.error}` : ""}`.trim());
-    }
-
-    // processing
-    if (Date.now() > deadline) {
-      return timeOut("Deep research polling timed out.");
-    }
-    await sleep(intervalMs);
-    intervalMs = Math.min(Math.floor(intervalMs * 1.5), maxIntervalMs);
+  let run: FirecrawlPollResponse;
+  try {
+    run = await waitForRun();
+  } catch (error) {
+    // The agent has no time limit of its own, so a run we stop waiting for, whether the time limit ran out or a status
+    // request failed, is cancelled instead of left spending credits. Cancelling is best effort and bounded, so the
+    // error that ended the wait is still the one the caller sees.
+    await axiosClient.delete(pollUrl, { headers, timeout: cancelTimeoutMs }).catch(() => undefined);
+    throw error;
   }
+
+  if (run.status === "failed") {
+    throw new Error(`Deep research failed. ${run.error ? `Reason: ${run.error}` : ""}`.trim());
+  }
+
+  // Validate + return
+  const report = run.data?.report;
+  if (!report) throw new Error("Deep research completed without a report.");
+  return firecrawlDeepResearchOutputSchema.parse({ finalAnalysis: report, sources: run.data?.sources ?? [] });
 };
 
 export default deepResearch;
