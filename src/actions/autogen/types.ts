@@ -3460,7 +3460,7 @@ export const firecrawlDeepResearchParamsSchema = z.object({
   timeLimit: z.coerce
     .number()
     .describe(
-      "The maximum number of seconds to wait for the research to finish. Defaults to 60. Research often takes several minutes, and research that is not finished in time is cancelled and returns no result",
+      "Seconds to wait after starting the research, plus a 15 second buffer. Defaults to 60. Research often takes several minutes. Unfinished research is cancelled and returns no result. Cancellation can take up to 10 more seconds",
     )
     .optional(),
   maxCredits: z.coerce

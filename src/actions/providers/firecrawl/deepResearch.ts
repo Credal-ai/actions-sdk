@@ -5,7 +5,7 @@ import type {
   firecrawlDeepResearchOutputType,
 } from "../../autogen/types.js";
 import { axiosClient } from "../../util/axiosClient.js";
-import { firecrawlDeepResearchOutputSchema } from "../../autogen/types.js";
+import { firecrawlDeepResearchOutputSchema, firecrawlDeepResearchParamsSchema } from "../../autogen/types.js";
 
 // Firecrawl shuts down /v1/deep-research on 2026-12-10, so deep research runs on the agent API.
 // https://docs.firecrawl.dev/migrating-from-deep-research
@@ -48,6 +48,17 @@ type FirecrawlPollResponse = {
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
+// Axios's socket timeout can be kept alive by a slowly streaming response. Abort bounds the whole request as well.
+async function withRequestTimeout<T>(timeoutMs: number, request: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await request(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const deepResearch: firecrawlDeepResearchFunction = async ({
   params,
   authParams,
@@ -55,17 +66,19 @@ const deepResearch: firecrawlDeepResearchFunction = async ({
   params: firecrawlDeepResearchParamsType;
   authParams: AuthParamsType;
 }): Promise<firecrawlDeepResearchOutputType> => {
-  const { query, timeLimit, maxCredits } = params;
+  const { query, timeLimit, maxCredits } = firecrawlDeepResearchParamsSchema.parse(params);
   const { apiKey } = authParams;
   if (!apiKey) throw new Error("Missing Firecrawl API key");
 
   const headers = { Authorization: `Bearer ${apiKey}` };
 
   // 1) Kick off job
-  const start = await axiosClient.post<FirecrawlStartResponse>(
-    agentUrl,
-    { prompt: query, schema: researchSchema, maxCredits },
-    { headers, timeout: requestTimeoutMs },
+  const start = await withRequestTimeout(requestTimeoutMs, signal =>
+    axiosClient.post<FirecrawlStartResponse>(
+      agentUrl,
+      { prompt: query, schema: researchSchema, maxCredits },
+      { headers, timeout: requestTimeoutMs, signal },
+    ),
   );
 
   if (!start.data?.id) {
@@ -80,22 +93,31 @@ const deepResearch: firecrawlDeepResearchFunction = async ({
   const maxIntervalMs = 5000; // cap at 5s
   const maxWaitMs = (typeof timeLimit === "number" && timeLimit > 0 ? timeLimit : 60) * 1000 + 15_000; // timeLimit + 15s buffer
   const deadline = Date.now() + maxWaitMs;
+  let lastStatus: string | undefined = "processing";
+  const timeoutError = () =>
+    new Error(lastStatus ? "Deep research polling timed out." : "Deep research polling timed out (no status).");
 
   // Resolves with the run once Firecrawl reports it completed or failed, and throws otherwise
   const waitForRun = async (): Promise<FirecrawlPollResponse> => {
     while (true) {
-      const res = await axiosClient.get<FirecrawlPollResponse>(pollUrl, { headers, timeout: requestTimeoutMs });
-      const data = res.data;
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) throw timeoutError();
 
+      const timeout = Math.min(requestTimeoutMs, remainingMs);
+      const res = await withRequestTimeout(timeout, signal =>
+        axiosClient.get<FirecrawlPollResponse>(pollUrl, { headers, timeout, signal }),
+      ).catch(error => {
+        if (Date.now() >= deadline) throw timeoutError();
+        throw error;
+      });
+
+      if (Date.now() >= deadline) throw timeoutError();
+      const data = res.data;
+      lastStatus = data?.status;
       if (data?.status === "completed" || data?.status === "failed") return data;
 
       // processing, or a transient bad payload without a status
-      if (Date.now() > deadline) {
-        throw new Error(
-          data?.status ? "Deep research polling timed out." : "Deep research polling timed out (no status).",
-        );
-      }
-      await sleep(intervalMs);
+      await sleep(Math.min(intervalMs, deadline - Date.now()));
       intervalMs = Math.min(Math.floor(intervalMs * 1.5), maxIntervalMs);
     }
   };
@@ -107,7 +129,9 @@ const deepResearch: firecrawlDeepResearchFunction = async ({
     // The agent has no time limit of its own, so a run we stop waiting for, whether the time limit ran out or a status
     // request failed, is cancelled instead of left spending credits. Cancelling is best effort and bounded, so the
     // error that ended the wait is still the one the caller sees.
-    await axiosClient.delete(pollUrl, { headers, timeout: cancelTimeoutMs }).catch(() => undefined);
+    await withRequestTimeout(cancelTimeoutMs, signal =>
+      axiosClient.delete(pollUrl, { headers, timeout: cancelTimeoutMs, signal }),
+    ).catch(() => undefined);
     throw error;
   }
 

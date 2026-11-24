@@ -60,6 +60,25 @@ const result = await runAction(
 );
 ```
 
+### Firecrawl research
+
+Firecrawl's `deepResearch` action uses `/v2/agent`. The old Deep Research API shuts down on December 10, 2026 at 15:00 UTC. The action still returns `{ finalAnalysis, sources }`, with a Markdown report and its sources.
+
+```ts
+const research = await runAction(
+  "deepResearch",
+  "firecrawl",
+  { apiKey: process.env.FIRECRAWL_API_KEY },
+  { query: "Research the history of cereal", timeLimit: 300, maxCredits: 500 }
+);
+```
+
+Agent runs often take several minutes. `timeLimit` defaults to 60 seconds and adds a 15 second polling buffer. Starting the run has a separate 30 second request limit. When polling fails or exceeds its budget, the action requests cancellation, allowing up to 10 more seconds for cleanup. Cancellation is best effort and cooperative, so an in-flight provider step may still finish. Increasing `timeLimit` does not extend the calling application's own execution deadline.
+
+`maxCredits` caps the run's credit usage and defaults to Firecrawl's limit of 2500 when omitted. Reaching the cap fails the action; incomplete results are not returned as finished reports. The Agent API has no depth or page limit: legacy `maxDepth` and `maxUrls` values are ignored at runtime and have been removed from the generated TypeScript parameter type.
+
+See Firecrawl's [migration guide](https://docs.firecrawl.dev/migrating-from-deep-research) and [Agent documentation](https://docs.firecrawl.dev/features/agent).
+
 ## Running a basic test for `runAction`
 
 ```

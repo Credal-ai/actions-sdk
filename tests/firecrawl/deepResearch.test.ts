@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import deepResearch from "../../src/actions/providers/firecrawl/deepResearch";
 import { firecrawlDeepResearchParamsSchema } from "../../src/actions/autogen/types";
+import type { firecrawlDeepResearchParamsType } from "../../src/actions/autogen/types";
 import { ApiError } from "../../src/actions/util/axiosClient";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -81,7 +82,7 @@ describe("firecrawl deepResearch", () => {
         },
         maxCredits: 100,
       },
-      { headers: authHeaders, timeout: expect.any(Number) },
+      { headers: authHeaders, timeout: expect.any(Number), signal: expect.any(AbortSignal) },
     );
     expect(mockGet).toHaveBeenCalledTimes(2);
     expectBoundedRequest(mockPost.mock.calls[0], agentUrl, 30_000);
@@ -105,6 +106,16 @@ describe("firecrawl deepResearch", () => {
     expect(body.prompt).toBe("research cereal");
   });
 
+  it("normalizes numeric strings accepted by the public action's parameter validation", async () => {
+    // invokeAction validates with the coercing schema but passes the original parameters to the provider.
+    const params = { query: "research cereal", maxCredits: "100" } as unknown as firecrawlDeepResearchParamsType;
+    mockGet.mockResolvedValueOnce(completed);
+
+    await deepResearch({ params, authParams });
+
+    expect(mockPost.mock.calls[0][1].maxCredits).toBe(100);
+  });
+
   it("returns an empty source list when the run reports no sources", async () => {
     mockGet.mockResolvedValueOnce({ data: { status: "completed", data: { report: "# Cereal" } } });
 
@@ -118,6 +129,23 @@ describe("firecrawl deepResearch", () => {
     mockGet.mockResolvedValueOnce({ data: { success: true, status: "failed", error: "Agent reached max credits" } });
 
     await expect(deepResearch({ params: { query: "research cereal" }, authParams })).rejects.toThrow(
+      "Deep research failed. Reason: Agent reached max credits",
+    );
+    expect(mockDelete).not.toHaveBeenCalled();
+  });
+
+  it("does not return a credit-limited run's partial report as completed research", async () => {
+    mockGet.mockResolvedValueOnce({
+      data: {
+        status: "failed",
+        stopReason: "credit_limit_reached",
+        error: "Agent reached max credits",
+        partial: { report: "Incomplete report", sources },
+        partialSchemaValid: true,
+      },
+    });
+
+    await expect(deepResearch({ params: { query: "research cereal", maxCredits: 100 }, authParams })).rejects.toThrow(
       "Deep research failed. Reason: Agent reached max credits",
     );
     expect(mockDelete).not.toHaveBeenCalled();
@@ -148,13 +176,33 @@ describe("firecrawl deepResearch", () => {
     expect(mockGet).not.toHaveBeenCalled();
   });
 
+  it("aborts a stalled start request after 30 seconds without polling an unknown run", async () => {
+    const error = new ApiError("Start request aborted");
+    mockPost.mockImplementationOnce(
+      (_url, _body, { signal }) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(error), { once: true });
+        }),
+    );
+    const result = deepResearch({ params: { query: "research cereal" }, authParams });
+    const outcome = expect(result).rejects.toBe(error);
+
+    await jest.advanceTimersByTimeAsync(30_000);
+
+    await outcome;
+    expect(mockGet).not.toHaveBeenCalled();
+    expect(mockDelete).not.toHaveBeenCalled();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
   describe("time limit", () => {
-    // The wait is the time limit plus a 15s buffer, checked after each poll (polls are at most 5s apart).
+    // The polling budget is the time limit plus a 15s buffer, including requests and backoff sleeps.
     // A missing or non-positive time limit falls back to 60s.
     it.each([
       { timeLimit: 30, waitMs: 45_000 },
       { timeLimit: undefined, waitMs: 75_000 },
       { timeLimit: 0, waitMs: 75_000 },
+      { timeLimit: "5" as unknown as number, waitMs: 20_000 },
     ])(
       "keeps polling for $waitMs ms with timeLimit $timeLimit, then cancels the run",
       async ({ timeLimit, waitMs }) => {
@@ -196,9 +244,92 @@ describe("firecrawl deepResearch", () => {
       await expect(result).resolves.toEqual({ finalAnalysis: "# Cereal", sources });
       expect(mockDelete).not.toHaveBeenCalled();
     });
+
+    it("stops at the deadline without sleeping past it or starting another status request", async () => {
+      mockGet.mockResolvedValue(processing);
+      const result = deepResearch({ params: { query: "research cereal", timeLimit: 5 }, authParams });
+      const outcome = expect(result).rejects.toThrow("Deep research polling timed out.");
+
+      await jest.advanceTimersByTimeAsync(20_000);
+
+      expect(mockDelete).toHaveBeenCalledTimes(1);
+      const pollCount = mockGet.mock.calls.length;
+      await jest.advanceTimersByTimeAsync(5_000);
+      expect(mockGet).toHaveBeenCalledTimes(pollCount);
+      await outcome;
+    });
+
+    it("aborts an in-flight status request when the polling budget expires", async () => {
+      mockGet.mockImplementationOnce(
+        (_url, { signal }) =>
+          new Promise((_resolve, reject) => {
+            signal?.addEventListener("abort", () => reject(new ApiError("Status request aborted")), { once: true });
+          }),
+      );
+      const result = deepResearch({ params: { query: "research cereal", timeLimit: 5 }, authParams });
+      const outcome = expect(result).rejects.toThrow("Deep research polling timed out.");
+
+      await jest.advanceTimersByTimeAsync(19_999);
+      expect(mockDelete).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(mockDelete).toHaveBeenCalledTimes(1);
+      await outcome;
+    });
+
+    it("rejects a completed response received after the polling deadline", async () => {
+      mockGet.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve(completed), 25_000)));
+      const result = deepResearch({ params: { query: "research cereal", timeLimit: 5 }, authParams });
+      const outcome = expect(result).rejects.toThrow("Deep research polling timed out.");
+
+      await jest.advanceTimersByTimeAsync(25_000);
+
+      await outcome;
+    });
   });
 
   describe("cleanup of a run that is no longer being waited for", () => {
+    it("aborts a stalled status request after 30 seconds and cancels the run", async () => {
+      const error = new ApiError("Status request aborted");
+      mockGet.mockImplementationOnce(
+        (_url, { signal }) =>
+          new Promise((_resolve, reject) => {
+            signal?.addEventListener("abort", () => reject(error), { once: true });
+          }),
+      );
+      const result = deepResearch({ params: { query: "research cereal", timeLimit: 60 }, authParams });
+      const outcome = expect(result).rejects.toBe(error);
+
+      await jest.advanceTimersByTimeAsync(30_000);
+
+      expect(mockDelete).toHaveBeenCalledTimes(1);
+      await outcome;
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it("aborts a stalled cancellation after 10 seconds and preserves the polling error", async () => {
+      const error = new ApiError("Request failed with status 503", 503);
+      mockGet.mockRejectedValueOnce(error);
+      mockDelete.mockImplementationOnce(
+        (_url, { signal }) =>
+          new Promise((_resolve, reject) => {
+            signal?.addEventListener("abort", () => reject(new ApiError("Cancel request aborted")), { once: true });
+          }),
+      );
+      let settled = false;
+      const result = deepResearch({ params: { query: "research cereal" }, authParams });
+      const outcome = expect(result).rejects.toBe(error);
+      result.catch(() => undefined).finally(() => (settled = true));
+
+      await jest.advanceTimersByTimeAsync(9_999);
+      expect(settled).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(settled).toBe(true);
+      await outcome;
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
     it.each([
       { name: "a 503", error: new ApiError("Request failed with status 503", 503, { error: "unavailable" }) },
       { name: "a 429", error: new ApiError("Request failed with status 429", 429, { error: "rate limited" }) },
