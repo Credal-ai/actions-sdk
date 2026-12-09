@@ -2,6 +2,7 @@ import type { ActionTemplate } from "./actions/parse.js";
 import * as templates from "./actions/autogen/templates.js";
 import { invokeAction } from "./actions/invoke.js";
 import type { AuthParamsType } from "./actions/autogen/types.js";
+import type { ActionExecutionOptions } from "./actions/execution.js";
 
 export async function runAction(
   name: string,
@@ -9,6 +10,7 @@ export async function runAction(
   authentication: AuthParamsType,
   // eslint-disable-next-line
   parameters: Record<string, any>,
+  options?: ActionExecutionOptions,
 ) {
   if (!parameters || !name || !provider) {
     throw Error("Missing params");
@@ -23,6 +25,7 @@ export async function runAction(
     name: actionTemplate.name,
     parameters: parameters,
     authParams: authentication,
+    options,
   });
 
   return result;
