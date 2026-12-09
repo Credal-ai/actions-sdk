@@ -5847,17 +5847,15 @@ export const firecrawlDeepResearchDefinition: ActionTemplate = {
         type: "string",
         description: "The query to search for",
       },
-      maxDepth: {
-        type: "number",
-        description: "The maximum depth of the search",
-      },
       timeLimit: {
         type: "number",
-        description: "The time limit for the search in seconds",
+        description:
+          "Seconds to wait after starting the research, plus a 15 second buffer. Defaults to 60. Research often takes several minutes. Unfinished research is cancelled and returns no result. Cancellation can take up to 10 more seconds",
       },
-      maxUrls: {
+      maxCredits: {
         type: "number",
-        description: "The maximum number of URLs to scrape",
+        description:
+          "The maximum number of Firecrawl credits the research may spend. Defaults to 2500. Most research uses a few hundred credits, and research that reaches this limit stops and returns no result",
       },
     },
   },

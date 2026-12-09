@@ -9,9 +9,8 @@ async function runTest() {
     { apiKey: process.env.FIRECRAWL_API_KEY }, // authParams
     {
       query: "research cereal",
-      maxDepth: 2,
-      maxUrls: 5,
-      timeLimit: 60,
+      timeLimit: 300, // agent runs often take a few minutes, and a run that is not done in time is cancelled
+      maxCredits: 500, // most runs use a few hundred credits, and a run that hits the cap returns nothing
     },
   );
   console.log(result);
