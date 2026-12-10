@@ -5836,7 +5836,7 @@ export const nwsGetForecastForLocationDefinition: ActionTemplate = {
 };
 export const firecrawlDeepResearchDefinition: ActionTemplate = {
   displayName: "Deep Research",
-  description: "Deep research on a topic using Firecrawl",
+  description: "Research a topic with Firecrawl.",
   scopes: [],
   tags: [],
   parameters: {
@@ -5846,18 +5846,6 @@ export const firecrawlDeepResearchDefinition: ActionTemplate = {
       query: {
         type: "string",
         description: "The query to search for",
-      },
-      maxDepth: {
-        type: "number",
-        description: "The maximum depth of the search",
-      },
-      timeLimit: {
-        type: "number",
-        description: "The time limit for the search in seconds",
-      },
-      maxUrls: {
-        type: "number",
-        description: "The maximum number of URLs to scrape",
       },
     },
   },

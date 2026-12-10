@@ -36,12 +36,14 @@ const actionSchema = z.object({
   scopes: z.array(z.string()),
   tags: z.array(actionTagEnum).optional().default([]),
   parameters: jsonObjectSchema.optional(),
+  // Accepted by runtime validation and types, but omitted from advertised action templates.
+  compatibilityParameters: jsonObjectSchema.optional(),
   output: jsonObjectSchema.optional(),
 });
 
 type ActionType = z.infer<typeof actionSchema>;
 
-const actionTemplateSchema = actionSchema.extend({
+const actionTemplateSchema = actionSchema.omit({ compatibilityParameters: true }).extend({
   name: z.string(),
   provider: z.string(),
 });
@@ -128,7 +130,10 @@ async function addActionTypes({ file, prefix, action }: { file: SourceFile; pref
   const paramsName = `${prefix}Params`;
   await addTypesToFile({
     file,
-    obj: action.parameters,
+    obj: action.parameters && {
+      ...action.parameters,
+      properties: { ...action.compatibilityParameters?.properties, ...action.parameters.properties },
+    },
     fallback: "z.object({})",
     name: paramsName,
   });
@@ -243,10 +248,15 @@ async function generateTypes({
   });
 
   // Initialization: set up generic ActionFunction type
+  typesFile.addImportDeclaration({
+    moduleSpecifier: "../execution.js",
+    namedImports: ["ActionFunctionInput"],
+    isTypeOnly: true,
+  });
   typesFile.addTypeAlias({
     name: "ActionFunction",
     typeParameters: ["P", "A", "O"],
-    type: "(input: {params: P, authParams: A}) => Promise<O>",
+    type: "(input: ActionFunctionInput<P, A>) => Promise<O>",
     isExported: true,
   });
   // Initialization: set up authparams zod schema and type
@@ -341,6 +351,9 @@ async function generateTypes({
       if (action.parameters) {
         await validateObject(action.parameters);
       }
+      if (action.compatibilityParameters) {
+        await validateObject(action.compatibilityParameters);
+      }
 
       if (action.output) {
         await validateObject(action.output);
@@ -354,6 +367,7 @@ async function generateTypes({
         provider: categoryName,
         name: actionName,
         ...action,
+        compatibilityParameters: undefined,
       };
 
       // Validate the template object

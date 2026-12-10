@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ActionFunctionInput } from "../execution.js";
 
 export enum ProviderName {
   GENERIC = "generic",
@@ -198,7 +199,7 @@ export enum ActionName {
   GETVIPTICKETS = "getVIPTickets",
 }
 
-export type ActionFunction<P, A, O> = (input: { params: P; authParams: A }) => Promise<O>;
+export type ActionFunction<P, A, O> = (input: ActionFunctionInput<P, A>) => Promise<O>;
 
 export const AuthParamsSchema = z.object({
   authToken: z.string().optional(),
@@ -3456,10 +3457,19 @@ export type nwsGetForecastForLocationFunction = ActionFunction<
 >;
 
 export const firecrawlDeepResearchParamsSchema = z.object({
+  maxDepth: z.coerce
+    .number()
+    .describe("Deprecated. Accepted for saved inputs but not enforced by Firecrawl Agent.")
+    .optional(),
+  timeLimit: z.coerce
+    .number()
+    .describe("Deprecated. Local timeout in seconds, capped at 180. Defaults to 180.")
+    .optional(),
+  maxUrls: z.coerce
+    .number()
+    .describe("Deprecated. Accepted for saved inputs but not enforced by Firecrawl Agent.")
+    .optional(),
   query: z.string().describe("The query to search for"),
-  maxDepth: z.coerce.number().describe("The maximum depth of the search").optional(),
-  timeLimit: z.coerce.number().describe("The time limit for the search in seconds").optional(),
-  maxUrls: z.coerce.number().describe("The maximum number of URLs to scrape").optional(),
 });
 
 export type firecrawlDeepResearchParamsType = z.infer<typeof firecrawlDeepResearchParamsSchema>;

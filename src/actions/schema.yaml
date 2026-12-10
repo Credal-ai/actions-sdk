@@ -2860,7 +2860,7 @@ actions:
   firecrawl:
     deepResearch:
       displayName: Deep Research
-      description: Deep research on a topic using Firecrawl
+      description: Research a topic with Firecrawl.
       scopes: []
       parameters:
         type: object
@@ -2869,15 +2869,18 @@ actions:
           query:
             type: string
             description: The query to search for
+      compatibilityParameters:
+        type: object
+        properties:
           maxDepth:
             type: number
-            description: The maximum depth of the search
+            description: Deprecated. Accepted for saved inputs but not enforced by Firecrawl Agent.
           timeLimit:
             type: number
-            description: The time limit for the search in seconds
+            description: Deprecated. Local timeout in seconds, capped at 180. Defaults to 180.
           maxUrls:
             type: number
-            description: The maximum number of URLs to scrape
+            description: Deprecated. Accepted for saved inputs but not enforced by Firecrawl Agent.
       output:
         type: object
         required: [finalAnalysis, sources]
