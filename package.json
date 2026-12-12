@@ -70,7 +70,7 @@
     "mammoth": "^1.11.00",
     "marked": "^16.3.0",
     "marklassian": "^1.1.0",
-    "mongodb": "^6.13.1",
+    "mongodb": "^7.8.0",
     "officeparser": "^8.0.0",
     "p-limit": "^7.1.1",
     "papaparse": "^5.5.3",
